@@ -34,7 +34,9 @@ function setAsyncValue(name, initialValue, expressionVar, instance, isInit = fal
                 form: instance,
                 id: apiData.dataSourceId,
                 input: getRequestParams(apiData.input, instance, {}, getEnv, {
-                    index: expressionVar?.items
+                    index: expressionVar?.items,
+                    items: expressionVar?.items,
+                    sourceIndex: expressionVar?.sourceIndex
                 }),
                 output: apiData.output,
                 dataFilter: apiData.dataFilter
