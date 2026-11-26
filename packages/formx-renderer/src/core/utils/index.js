@@ -1,7 +1,7 @@
 import { v4 as uuid } from "uuid";
 import { each } from "@formily/shared";
 import dayjs from "dayjs";
-import { JSEncrypt } from "jsencrypt";
+import JSEncrypt from "jsencrypt";
 import { ToDecimal } from "../expression/functions";
 
 const toFixed = ToDecimal;
