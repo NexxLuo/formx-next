@@ -12,7 +12,7 @@
       "message": "chore(versions): 😊 publish %s"
     },
     "publish": {
-      "registry": "http://10.10.0.55:5555",
+      "registry": "http://192.168.0.221:8081/repository/npm-hosted/",
       "ignoreChanges": "src"
     }
   }
