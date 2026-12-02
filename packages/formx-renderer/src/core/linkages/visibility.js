@@ -1,3 +1,4 @@
+import { autorun, untracked } from "@formily/reactive";
 import { getExpressionVar, replacePathKey } from "./utils";
 
 export function linkageTabPaneVisible(instance, key, path, value) {
@@ -118,88 +119,179 @@ const isControledHidden = (field) => {
 }
 
 export function observerChainHidden($) {
-    $("onFieldReact", "*").subscribe((field, form) => {
-        if (field.address.toString().indexOf("__DATA__") > -1) {
+    // 按表单实例维护"父容器地址 -> 直接子字段集合"，避免在 autorun 中调用通配符
+    // field.query(parentPath + ".*") 导致订阅整张 form.fields 的 ITERATION_KEY。
+    const parentChildrenMap = new Map();
+
+    $("onFieldInit", "*").subscribe((field, form) => {
+        const fieldAddress = field.address.toString();
+        if (fieldAddress.indexOf("__DATA__") > -1) {
             return;
         }
-        if (form.mounted) {
-            let parent = field.parent;
-            if (parent && !isControledHidden(parent)) {
-                let extraProps = parent.componentProps?.["x-extra-props"];
-                if (extraProps?.isChainHidden) {
-                    let visibles = field
-                        .query(parent.address.toString() + ".*")
-                        .map(_field => {
-                            if (
-                                _field.selfDisplay === "none" ||
-                                _field.selfDisplay === "hidden"
-                            ) {
-                                return false;
-                            }
 
-                            let extraProps =
-                                _field.componentProps?.["x-extra-props"] || {};
-                            if (extraProps.isTableColumn === true) {
-                                return false;
-                            }
+        const parent = untracked(() => field.parent);
+        if (!parent) {
+            return;
+        }
 
-                            return true;
-                        });
+        const parentExtraProps = untracked(
+            () => parent.componentProps?.["x-extra-props"]
+        );
+        const needChainHidden = Boolean(parentExtraProps?.isChainHidden);
+        const needAutoCollapse = Boolean(
+            parentExtraProps?.autoCollapse &&
+                ["FieldSet", "Card"].indexOf(parentExtraProps.name) > -1
+        );
 
-                    if (visibles.length > 0) {
-                        let bl = visibles.indexOf(true) > -1;
-                        parent.setState({ hidden: !bl });
-                    }
+        // 绝大多数普通字段/表格单元格的父容器未开启 isChainHidden / autoCollapse，
+        // 直接跳过，不再为其创建多余的 autorun。
+        if (!needChainHidden && !needAutoCollapse) {
+            return;
+        }
+
+        const parentPath = parent.address.toString();
+        let childrenSet = parentChildrenMap.get(parentPath);
+        if (!childrenSet) {
+            childrenSet = new Set();
+            parentChildrenMap.set(parentPath, childrenSet);
+        }
+        childrenSet.add(field);
+        field.disposers.push(() => {
+            const set = parentChildrenMap.get(parentPath);
+            if (set) {
+                set.delete(field);
+                if (set.size === 0) {
+                    parentChildrenMap.delete(parentPath);
                 }
+            }
+        });
 
-                if (parent.visible === true && parent.hidden === false && parent.componentProps?.activeKeyInputed !== true) {
-                    //如果autoCollapse为true，且为"FieldSet","Card"组件，且子级只有一个表格,且未被展开过（activeKeyInputed为true待办被手动展开过）
-                    //则表格无数据时自动折叠
+        if (needChainHidden) {
+            const parentDepth = parentPath.split(".").length;
+            const disposeChainHidden = autorun(() => {
+                if (!form.mounted) {
+                    return;
+                }
+                // 仅追踪当前子字段的 selfDisplay，变化时在 untracked 内 O(直接子项数) 重算父容器显隐
+                void field.selfDisplay;
+
+                untracked(() => {
+                    if (isControledHidden(parent)) {
+                        return;
+                    }
+                    const siblings = parentChildrenMap.get(parentPath);
+                    if (!siblings || siblings.size === 0) {
+                        return;
+                    }
+                    let hasAny = false;
+                    let hasVisible = false;
+                    siblings.forEach(_field => {
+                        const addr = _field.address.toString();
+                        if (
+                            form.fields[addr] !== _field ||
+                            addr.split(".").length !== parentDepth + 1
+                        ) {
+                            return;
+                        }
+                        hasAny = true;
+                        if (
+                            _field.selfDisplay === "none" ||
+                            _field.selfDisplay === "hidden"
+                        ) {
+                            return;
+                        }
+                        const ep =
+                            _field.componentProps?.["x-extra-props"] || {};
+                        if (ep.isTableColumn === true) {
+                            return;
+                        }
+                        hasVisible = true;
+                    });
+                    if (hasAny) {
+                        const nextHidden = !hasVisible;
+                        if (parent.hidden !== nextHidden) {
+                            parent.setState({ hidden: nextHidden });
+                        }
+                    }
+                });
+            });
+            field.disposers.push(disposeChainHidden);
+        }
+
+        if (needAutoCollapse) {
+            const fieldExtraProps = untracked(
+                () => field.componentProps?.["x-extra-props"]
+            );
+            // autoCollapse 仅在容器内只有一个非 VoidField 子级且该子级为 ArrayTable 时生效
+            if (fieldExtraProps?.name === "ArrayTable") {
+                const parentDepth = parentPath.split(".").length;
+                const disposeAutoCollapse = autorun(() => {
+                    if (!form.mounted) {
+                        return;
+                    }
                     if (
-                        extraProps.autoCollapse &&
-                        ["FieldSet", "Card"].indexOf(extraProps.name) > -1
+                        parent.visible !== true ||
+                        parent.hidden !== false ||
+                        parent.componentProps?.activeKeyInputed === true
                     ) {
-                        let parentPath = parent.address.toString();
-                        let childrens = [];
-                        field.query(parentPath + ".*").map(_field => {
-                            let _fieldPath = _field.address.toString();
-                            let a = parentPath.split(".").length + 1;
-                            let b = _fieldPath.split(".").length;
-                            let isVoidField = _field.displayName?.toLowerCase() === "voidfield";
-                            //查找直系子级
-                            if (!isVoidField && a === b) {
-                                childrens.push(_fieldPath);
+                        return;
+                    }
+                    if (field.loading) {
+                        return;
+                    }
+                    const arrayValue = field.value;
+                    const hasValue =
+                        Array.isArray(arrayValue) && arrayValue.length > 0;
+
+                    untracked(() => {
+                        if (isControledHidden(parent)) {
+                            return;
+                        }
+                        const siblings = parentChildrenMap.get(parentPath);
+                        if (!siblings) {
+                            return;
+                        }
+                        let nonVoidDirectCount = 0;
+                        siblings.forEach(_field => {
+                            const addr = _field.address.toString();
+                            if (form.fields[addr] !== _field) {
+                                return;
+                            }
+                            const depth = addr.split(".").length;
+                            const isVoidField =
+                                _field.displayName?.toLowerCase() ===
+                                "voidfield";
+                            if (!isVoidField && depth === parentDepth + 1) {
+                                nonVoidDirectCount++;
                             }
                         });
-                        let _extraProps =
-                            field.componentProps?.["x-extra-props"];
-                        if (_extraProps && childrens.length === 1) {
-                            if (
-                                _extraProps.name === "ArrayTable" &&
-                                !field.loading
-                            ) {
-                                let arrayValue = field.value;
-                                let hasValue = false;
+                        if (nonVoidDirectCount === 1) {
+                            const prevActiveKey =
+                                parent.componentProps?.activeKey;
+                            if (!hasValue) {
                                 if (
-                                    arrayValue instanceof Array &&
-                                    arrayValue.length > 0
+                                    !Array.isArray(prevActiveKey) ||
+                                    prevActiveKey.length !== 0
                                 ) {
-                                    hasValue = true;
-                                }
-
-                                if (!hasValue) {
                                     parent.setComponentProps({
                                         activeKey: []
                                     });
-                                } else {
+                                }
+                            } else {
+                                if (
+                                    !Array.isArray(prevActiveKey) ||
+                                    prevActiveKey.length !== 1 ||
+                                    prevActiveKey[0] !== "pane"
+                                ) {
                                     parent.setComponentProps({
                                         activeKey: ["pane"]
                                     });
                                 }
                             }
                         }
-                    }
-                }
+                    });
+                });
+                field.disposers.push(disposeAutoCollapse);
             }
         }
     });

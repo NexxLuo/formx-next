@@ -9,7 +9,7 @@ import {
     getFormEnvValue,
     createEvaluator
 } from "../extensions/utils";
-import { batch, untracked } from "@formily/reactive";
+import { batch, toJS, untracked } from "@formily/reactive";
 
 export default class FormActions {
     constructor(instance, $observable, _consumer) {
@@ -574,8 +574,8 @@ export default class FormActions {
         let formInstance = this.getFormInstance();
 
         if (formInstance && id) {
-            let state = formInstance.getFieldState(id)?.value;
-            return state;
+            let field = formInstance.query(id).take();
+            return field ? toJS(field.value) : undefined;
         }
         return null;
     };
@@ -583,9 +583,9 @@ export default class FormActions {
     getFieldComponentProps = id => {
         let formInstance = this.getFormInstance();
         if (formInstance && id) {
-            let state = formInstance.getFieldState(id);
-            if (state) {
-                return state.component?.[1] || {};
+            let field = formInstance.query(id).take();
+            if (field) {
+                return toJS(field.component?.[1]) || {};
             }
         }
         return null;
@@ -610,9 +610,9 @@ export default class FormActions {
     getFieldAttribute = id => {
         let formInstance = this.getFormInstance();
         if (formInstance && id) {
-            let state = formInstance.getFieldState(id);
-            if (state) {
-                let o = state.component?.[1]?.attribute || {};
+            let field = formInstance.query(id).take();
+            if (field) {
+                let o = toJS(field.component?.[1]?.attribute) || {};
                 return { ...o };
             }
         }

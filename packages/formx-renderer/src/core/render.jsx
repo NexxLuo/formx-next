@@ -14,6 +14,7 @@ import {
     onFieldValidateEnd
 } from "@formily/core";
 import { getRegistryComponents } from "./getRegistryComponents";
+import { patchFormLazyState, wrapFieldGetState } from "./lazyState";
 import "./validator/rule";
 
 let eachSchema = (schema, fn) => {
@@ -106,6 +107,13 @@ const FormRender = ({
             getContext,
             setContext,
             effects(_form) {
+                // 在任何生命周期和业务副作用执行前，启用惰性反馈序列化，
+                // 防止 getFieldState / getFormState / getFormGraph 激活全表 queryFeedbacks 与 computed 级联
+                patchFormLazyState(_form);
+                onFieldInit("*", field => {
+                    wrapFieldGetState(field);
+                });
+
                 //用到formSchemaMap的地方必须要使用Schema创建的对象，以使用Schema对象中的特定属性
                 let _formSchema = new Schema(schema);
                 let formSchemaMap = {};
